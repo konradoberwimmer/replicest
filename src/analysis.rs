@@ -9,11 +9,16 @@ use crate::{data_preparation, estimates};
 use crate::helper::Split;
 use crate::replication::{replicate_estimates, ReplicatedEstimates};
 
-// TODO add missing value handling
-
 pub enum Imputation<'a> {
     Yes(&'a Vec<&'a DMatrix<f64>>),
     No(&'a DMatrix<f64>),
+}
+
+#[derive(Clone, Debug)]
+pub enum MissingValueHandling {
+    None,
+    PairwiseDeletion,
+    ListwiseDeletion,
 }
 
 pub struct Analysis {
@@ -26,7 +31,7 @@ pub struct Analysis {
     estimate_name: Option<String>,
     estimate: Option<Arc<dyn Fn(&DMatrix<f64>, &DVector<f64>) -> estimates::Estimates + Send + Sync>>,
     options: HashMap<String, String>,
-    data_preparation: Option<Arc<dyn Fn(&mut DMatrix<f64>, &mut DVector<f64>, &mut DMatrix<f64>) + Send + Sync>>,
+    missing_value_handling: MissingValueHandling
 }
 
 pub fn analysis() -> Analysis {
@@ -40,7 +45,7 @@ pub fn analysis() -> Analysis {
         estimate_name: None,
         estimate: None,
         options: HashMap::new(),
-        data_preparation: None,
+        missing_value_handling: MissingValueHandling::None,
     }
 }
 
@@ -86,7 +91,10 @@ impl Analysis {
 
     pub fn correlation(&mut self) -> &mut Self {
         self.estimate_name = Some("correlation".to_string());
-        self.estimate = Some(Arc::new(estimates::correlation));
+        self.estimate = match self.missing_value_handling {
+            MissingValueHandling::None | MissingValueHandling::ListwiseDeletion  => Some(Arc::new(move |x, wgt| estimates::correlation_with_options(x, wgt, false))),
+            MissingValueHandling::PairwiseDeletion => Some(Arc::new(estimates::correlation))
+        };
         self
     }
 
@@ -108,7 +116,6 @@ impl Analysis {
             true
         };
         self.estimate = Some(Arc::new(move |x, wgt| estimates::linreg_with_options(x, wgt, intercept.clone())));
-        self.data_preparation = Some(Arc::new(data_preparation::listwise_delete));
         self
     }
 
@@ -164,6 +171,15 @@ impl Analysis {
     pub fn with_counts(&mut self, counts: bool) -> &mut Self {
         self.with_counts = counts;
         self
+    }
+
+    pub fn missing_value_handling(&mut self, handling: MissingValueHandling) -> &mut Self {
+        self.missing_value_handling = handling;
+
+        match self.estimate_name {
+            Some(ref name) if name == "correlation" => self.correlation(),
+            _ => self
+        }
     }
 
     fn prepare_missing_weights(&mut self) -> Result<(), Box<dyn Error>> {
@@ -329,7 +345,10 @@ impl Analysis {
         for key in keys {
             let mut result = replicate_estimates(
                 self.estimate.as_ref().unwrap().clone(),
-                self.data_preparation.clone(),
+                match self.missing_value_handling {
+                    MissingValueHandling::ListwiseDeletion => Some(Arc::new(data_preparation::listwise_delete)),
+                    _ => None
+                },
                 x_split.get(&key).unwrap(),
                 wgt_split.get(&key).unwrap(),
                 repwgt_split.get(&key).unwrap(),
@@ -339,7 +358,7 @@ impl Analysis {
             if self.with_counts {
                 let counts = replicate_estimates(
                     Arc::new(estimates::missings),
-                    self.data_preparation.clone(),
+                    None,
                     x_split.get(&key).unwrap(),
                     wgt_split.get(&key).unwrap(),
                     repwgt_split.get(&key).unwrap(),
@@ -410,10 +429,7 @@ impl Analysis {
                 Some(estimate) => Some(Arc::clone(estimate)),
             },
             options: self.options.clone(),
-            data_preparation: match &self.data_preparation {
-                None => None,
-                Some(preparation) => Some(Arc::clone(preparation)),
-            },
+            missing_value_handling: self.missing_value_handling.clone(),
         }
     }
 }
@@ -855,6 +871,134 @@ mod tests {
         let result_lower = analysis.calculate().unwrap();
         assert_eq!(result_lower[&vec!["overall".to_string()]].parameter_names(), &vec!["quantile_x1_0.25", "quantile_x1_0.75"]);
         assert_approx_eq_iter_f64!(result_lower[&vec!["overall".to_string()]].final_estimates(), &dvector![2.0, 7.0]);
+    }
+
+    #[test]
+    fn test_missing_value_handling() {
+        let data = DMatrix::from_row_slice(6, 4, &[
+            1.0, 4.0, 2.5, -1.0,
+            2.5, 1.5, 4.0, -2.5,
+            3.0, 3.0, 1.0, -3.5,
+            f64::NAN, 4.0, 2.5, 0.0,
+            2.5, 1.5, 4.0, -1.5,
+            3.0, f64::NAN, 1.0, -3.5,
+        ]);
+
+        let mut analysis = analysis();
+        let result =
+            analysis
+                .for_data(Imputation::No(&data))
+                .mean()
+                .calculate();
+
+        assert!(result.is_ok());
+        let result = result.unwrap();
+
+        assert_eq!(1, result.len());
+        let first_result = result[&vec!["overall".to_string()]].clone();
+
+        assert_eq!(4, first_result.parameter_names().len());
+        assert_eq!("mean_x2", first_result.parameter_names()[1]);
+        assert_approx_eq_iter_f64!(first_result.final_estimates(), dvector![2.4, 2.8, 2.5, -2.0]);
+        assert_approx_eq_iter_f64!(first_result.sampling_variances(), dvector![0.0, 0.0, 0.0, 0.0]);
+        assert_approx_eq_iter_f64!(first_result.imputation_variances(), dvector![0.0, 0.0, 0.0, 0.0]);
+        assert_approx_eq_iter_f64!(first_result.standard_errors(), dvector![0.0, 0.0, 0.0, 0.0]);
+
+        let result =
+            analysis
+                .missing_value_handling(MissingValueHandling::PairwiseDeletion)
+                .calculate();
+
+        assert!(result.is_ok());
+        let result = result.unwrap();
+
+        assert_eq!(1, result.len());
+        let first_result = result[&vec!["overall".to_string()]].clone();
+
+        assert_eq!(4, first_result.parameter_names().len());
+        assert_eq!("mean_x2", first_result.parameter_names()[1]);
+        assert_approx_eq_iter_f64!(first_result.final_estimates(), dvector![2.4, 2.8, 2.5, -2.0]);
+
+        let result =
+            analysis
+                .missing_value_handling(MissingValueHandling::ListwiseDeletion)
+                .calculate();
+
+        assert!(result.is_ok());
+        let result = result.unwrap();
+
+        assert_eq!(1, result.len());
+        let first_result = result[&vec!["overall".to_string()]].clone();
+
+        assert_eq!(4, first_result.parameter_names().len());
+        assert_eq!("mean_x2", first_result.parameter_names()[1]);
+        assert_approx_eq_iter_f64!(first_result.final_estimates(), dvector![2.25, 2.5, 2.875, -2.125]);
+    }
+
+    #[test]
+    fn test_missing_value_handling_correlation() {
+        let data = DMatrix::from_row_slice(6, 3, &[
+            1.0, 4.0, 2.5,
+            2.5, 1.5, 4.0,
+            3.0, 3.0, 1.0,
+            f64::NAN, 4.0, 2.5,
+            2.5, 1.5, 4.0,
+            3.0, f64::NAN, 1.0,
+        ]);
+
+        let mut analysis = analysis();
+        let result =
+            analysis
+                .for_data(Imputation::No(&data))
+                .correlation()
+                .calculate();
+
+        assert!(result.is_ok());
+        let result = result.unwrap();
+
+        assert_eq!(1, result.len());
+        let first_result = result[&vec!["overall".to_string()]].clone();
+
+        assert_eq!(12, first_result.parameter_names().len());
+        assert_approx_eq_iter_f64!(first_result.final_estimates(), dvector![
+            f64::NAN, f64::NAN, f64::NAN, f64::NAN, f64::NAN, 1.8,
+            f64::NAN, f64::NAN, f64::NAN, f64::NAN, f64::NAN, f64::NAN
+        ]);
+
+        let result =
+            analysis
+                .missing_value_handling(MissingValueHandling::PairwiseDeletion)
+                .calculate();
+
+        assert!(result.is_ok());
+        let result = result.unwrap();
+
+        assert_eq!(1, result.len());
+        let first_result = result[&vec!["overall".to_string()]].clone();
+
+        assert_eq!(12, first_result.parameter_names().len());
+        assert_approx_eq_iter_f64!(first_result.final_estimates(), dvector![
+            0.675, -0.66666666666666663, -0.375, 1.575, -1.05, 1.8,
+            1.0, -0.64657152662516271, -0.3402069087198859, 1.0, -0.62360956446232407, 1.0
+        ]);
+
+
+        let result =
+            analysis
+                .missing_value_handling(MissingValueHandling::ListwiseDeletion)
+                .calculate();
+
+        assert!(result.is_ok());
+        let result = result.unwrap();
+
+        assert_eq!(1, result.len());
+        let first_result = result[&vec!["overall".to_string()]].clone();
+
+        assert_eq!(12, first_result.parameter_names().len());
+        assert_approx_eq_iter_f64!(first_result.final_estimates(), dvector![
+            0.75, -0.66666666666666663, -0.125, 1.5, -1.25, 2.0625,
+            1.0, -0.62853936105470909, -0.10050378152592122, 1.0, -0.71066905451870166, 1.0
+        ]);
     }
 
     #[test]

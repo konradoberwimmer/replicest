@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use nalgebra::{dvector, DMatrix, DVector};
 use replicest::{assert_approx_eq_iter_f64, estimates, replication};
-use replicest::analysis::{analysis, Imputation};
+use replicest::analysis::{analysis, Imputation, MissingValueHandling};
 use replicest::estimates::QuantileType;
 
 fn fetch_test_dataset() -> (Vec<DMatrix<f64>>, DVector<f64>, DMatrix<f64>) {
@@ -302,6 +302,7 @@ fn test_analysis_linreg_for_pirls_2021_aut() {
     let mut analysis = analysis();
     analysis
         .linreg()
+        .missing_value_handling(MissingValueHandling::ListwiseDeletion)
         .set_weights(&wgt)
         .with_replicate_weights(&repwgt)
         .set_variance_adjustment_factor(0.5);
