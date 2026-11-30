@@ -796,11 +796,11 @@ mod tests {
         let mut rng = rand_chacha::ChaCha20Rng::seed_from_u64(123454321);
 
         let mut data = DMatrix::<f64>::zeros(100,5);
-        data.set_column(0, &DVector::from_iterator(100, (0..100).into_iter().map(|_| rng.gen::<f64>())));
+        data.set_column(0, &DVector::from_iterator(100, (0..100).into_iter().map(|_| rng.next_u64() as f64)));
 
         for cc in 1..5 {
             let mut correlated_values = DVector::from(data.column(0));
-            correlated_values += DVector::from_iterator(100, (0..100).into_iter().map(|_| rng.gen::<f64>() * cc as f64));
+            correlated_values += DVector::from_iterator(100, (0..100).into_iter().map(|_| rng.next_u64() as f64 * cc as f64));
             data.set_column(cc, &correlated_values);
         }
 
@@ -810,7 +810,7 @@ mod tests {
         }
         writer_data.flush().unwrap();
 
-        let wgt = DVector::from_fn(100, |_,_| rng.gen_range(1..=10) as f64);
+        let wgt = DVector::from_fn(100, |_,_| rng.random_range(1..=10) as f64);
 
         let mut writer_wgt = csv::Writer::from_path("./tests/_output/correl_wgt.csv").unwrap();
         for row in wgt.row_iter() {
@@ -977,11 +977,11 @@ mod tests {
         let mut rng = rand_chacha::ChaCha20Rng::seed_from_u64(543212345);
 
         let mut data = DMatrix::<f64>::zeros(100,5);
-        data.set_column(0, &DVector::from_iterator(100, (0..100).into_iter().map(|_| rng.gen::<f64>())));
+        data.set_column(0, &DVector::from_iterator(100, (0..100).into_iter().map(|_| rng.next_u64() as f64)));
 
         for cc in 1..5 {
             let mut correlated_values = DVector::from(data.column(0));
-            correlated_values += DVector::from_iterator(100, (0..100).into_iter().map(|_| rng.gen::<f64>() * cc as f64));
+            correlated_values += DVector::from_iterator(100, (0..100).into_iter().map(|_| rng.next_u64() as f64 * cc as f64));
             data.set_column(cc, &correlated_values);
         }
 
@@ -991,7 +991,7 @@ mod tests {
         }
         writer_data.flush().unwrap();
 
-        let wgt = DVector::from_fn(100, |_,_| rng.gen_range(1..=10) as f64);
+        let wgt = DVector::from_fn(100, |_,_| rng.random_range(1..=10) as f64);
 
         let mut writer_wgt = csv::Writer::from_path("./tests/_output/linreg_wgt.csv").unwrap();
         for row in wgt.row_iter() {
