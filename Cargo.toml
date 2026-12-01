@@ -22,8 +22,7 @@ uniffi = { version = "0.32.2"}
 [dev-dependencies]
 criterion = "0.8.2"
 csv = "1.4.0"
-rand = "0.10.4"
-rand_chacha = "0.10.0"
+rand = { version = "0.10.4", features = ["chacha"] }
 serial_test = {  version = "4.0.1" }
 
 [build-dependencies]
