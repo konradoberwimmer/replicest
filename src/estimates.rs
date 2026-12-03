@@ -233,37 +233,24 @@ pub fn mean(x: &DMatrix<f64>, wgt: &DVector<f64>) -> Estimates {
     }
 }
 
-pub fn correlation_with_options(x: &DMatrix<f64>, wgt: &DVector<f64>, pairwise_delete: bool) -> Estimates {
+pub fn correlation(x: &DMatrix<f64>, wgt: &DVector<f64>) -> Estimates {
     assert_validity_of_data_and_weights!(x, wgt, "correlation");
 
     let means = mean(&x, &wgt).estimates;
-    let mut x_centered = DMatrix::<f64>::from_columns(
+    let x_centered = DMatrix::<f64>::from_columns(
         &Vec::from_iter(x.column_iter().enumerate().map(|(i, c)| c.clone_owned() - DVector::<f64>::from_element(c.nrows(), means[i])))
     );
-
-    let mut weights_by_column: Vec<DVector<f64>> = (0..x_centered.ncols()).map(|_| wgt.clone()).collect();
-    if pairwise_delete {
-        for i in 0..x_centered.ncols() {
-            weights_by_column.push(wgt.clone());
-            for j in 0..x_centered.nrows() {
-                if x_centered[(j, i)].is_nan() {
-                    x_centered[(j, i)] = 0.0;
-                    weights_by_column[i][j] = 0.0;
-                }
-            }
-        }
-    }
-    let weights_by_column_sum: Vec<f64> = weights_by_column.iter().map(|w| w.sum()).collect();
-
     let x_centered_weighted = DMatrix::<f64>::from_columns(
         &Vec::from_iter(x_centered.column_iter().map(|c| c.component_mul(wgt)))
     );
     let x_centered_transposed = x_centered.transpose();
 
+    let sum_of_weights = wgt.sum();
+
     let mut covariance_matrix = x_centered_transposed * x_centered_weighted;
     for i in 0..covariance_matrix.nrows() {
         for j in 0..covariance_matrix.ncols() {
-            covariance_matrix[(i, j)] /= weights_by_column_sum[i].min(weights_by_column_sum[j]) - 1.0;
+            covariance_matrix[(i, j)] /= sum_of_weights - 1.0;
         }
     }
 
@@ -295,10 +282,6 @@ pub fn correlation_with_options(x: &DMatrix<f64>, wgt: &DVector<f64>, pairwise_d
         parameter_names,
         estimates,
     }
-}
-
-pub fn correlation(x: &DMatrix<f64>, wgt: &DVector<f64>) -> Estimates {
-    correlation_with_options(x, wgt, true)
 }
 
 pub fn linreg_with_options(x: &DMatrix<f64>, wgt: &DVector<f64>, intercept: bool) -> Estimates {
@@ -398,6 +381,7 @@ mod tests {
     use crate::{assert_approx_eq_iter_f64, assert_f64count_eq};
     use nalgebra::dvector;
     use rand::prelude::*;
+    use rand::rngs::ChaCha8Rng;
 
     #[test]
     fn test_weighted_count_values() {
@@ -758,14 +742,14 @@ mod tests {
 
     #[test]
     fn test_correlation() {
-        let mut rng = rand_chacha::ChaCha20Rng::seed_from_u64(123454321);
+        let mut rng = ChaCha8Rng::seed_from_u64(123454321);
 
         let mut data = DMatrix::<f64>::zeros(100,5);
-        data.set_column(0, &DVector::from_iterator(100, (0..100).into_iter().map(|_| rng.gen::<f64>())));
+        data.set_column(0, &DVector::from_iterator(100, (0..100).into_iter().map(|_| rng.random_range(-1.0..=1.0))));
 
         for cc in 1..5 {
             let mut correlated_values = DVector::from(data.column(0));
-            correlated_values += DVector::from_iterator(100, (0..100).into_iter().map(|_| rng.gen::<f64>() * cc as f64));
+            correlated_values += DVector::from_iterator(100, (0..100).into_iter().map(|_| rng.random_range(-1.0..=1.0) * cc as f64));
             data.set_column(cc, &correlated_values);
         }
 
@@ -775,7 +759,7 @@ mod tests {
         }
         writer_data.flush().unwrap();
 
-        let wgt = DVector::from_fn(100, |_,_| rng.gen_range(1..=10) as f64);
+        let wgt = DVector::from_fn(100, |_,_| rng.random_range(1.0..=10.0));
 
         let mut writer_wgt = csv::Writer::from_path("./tests/_output/correl_wgt.csv").unwrap();
         for row in wgt.row_iter() {
@@ -789,12 +773,12 @@ mod tests {
         assert_eq!(result.parameter_names[3], "covariance_x1_x4");
         assert_eq!(result.parameter_names[29], "correlation_x5_x5");
         assert_approx_eq_iter_f64!(result.estimates, dvector![
-            0.0851125127537528, 0.0745170364892616, 0.0999257999354344, 0.0809170707561286, 0.0827147272285658,
-            0.1422383888502900, 0.0896882794424707, 0.1052814596478720, 0.0374160358562062, 0.4255072964698915,
-            0.0738826454202535, 0.0426837953915197, 0.7256835306983238, 0.1556382159926197, 1.5304209125363695,
-            1.0, 0.6772522500178582, 0.5250823516888409, 0.3255890668883828, 0.2291820976004681,
-            1.0, 0.3645639949803244, 0.3276950278469914, 0.0801943765003546, 1.0,
-            0.1329582523578879, 0.0528937158520245, 1.0, 0.1476852643924908, 1.0,
+            0.3437762807720435, 0.3457978388504800, 0.5009389712048282, 0.1380737187475295, 0.3553049300698793,
+            0.6535255014346703, 0.5337043939715809, -0.0500127630948591, 0.1342573077126406, 1.8525927909778974,
+            0.2088638840339905, 0.7056086044602137, 2.9945374228130333, 0.4872031463833110, 4.9569023832158310,
+            1.0, 0.7295466219049698, 0.6277068677021461, 0.1360843537087234, 0.2721811821925771,
+            1.0, 0.4850421988013046, -0.0357507129554549, 0.0745935852098985, 1.0,
+            0.0886764896099042, 0.2328459562198028, 1.0, 0.1264561713372452, 1.0,
         ]);
     }
 
@@ -826,7 +810,7 @@ mod tests {
     }
 
     #[test]
-    fn test_correlation_with_nan_pairwise_delete() {
+    fn test_correlation_with_nan() {
         let data = DMatrix::from_row_slice(5, 3, &[
             1.0, 2.0, 3.0,
             2.0, 1.0, 1.0,
@@ -841,34 +825,12 @@ mod tests {
         assert_eq!(result.parameter_names.len(), 12);
         assert_eq!(result.parameter_names[2], "covariance_x1_x3");
         assert_approx_eq_iter_f64!(result.estimates, dvector![
-            2.3636363636363638, -0.18181818181818182, 0.727272727272726, 0.6433566433566433, 0.484848484848484, 1.131313131313130,
-            1.0, -0.147441956154897, 0.4447495899966607, 1.0, 0.56831449608436613, 1.0
-        ]);
-    }
-
-    #[test]
-    fn test_correlation_with_nan_no_pairwise_delete() {
-        let data = DMatrix::from_row_slice(5, 3, &[
-            1.0, 2.0, 3.0,
-            2.0, 1.0, 1.0,
-            3.0, 3.0, 3.0,
-            4.0, 2.0, f64::NAN,
-            5.0, 1.0, 3.0,
-        ]);
-
-        let wgt = dvector![1.0, 2.0, 1.0, 1.0, 1.5];
-
-        let result = correlation_with_options(&data, &wgt, false);
-        assert_eq!(result.parameter_names.len(), 12);
-        assert_eq!(result.parameter_names[2], "covariance_x1_x3");
-        assert_approx_eq_iter_f64!(result.estimates, dvector![
             2.3636363636363638, -0.18181818181818182, f64::NAN, 0.6433566433566433, f64::NAN, f64::NAN,
             f64::NAN, f64::NAN, f64::NAN, f64::NAN, f64::NAN, f64::NAN
         ]);
     }
 
     #[test]
-    #[should_panic(expected = "standard deviation matrix not invertible")]
     fn test_correlation_all_nan() {
         let data = DMatrix::from_row_slice(3, 2, &[
             f64::NAN, 1.0,
@@ -878,7 +840,11 @@ mod tests {
 
         let wgt = dvector![1.0, 0.5, 1.5];
 
-        correlation(&data, &wgt);
+        let result = correlation(&data, &wgt);
+        assert_approx_eq_iter_f64!(result.estimates, dvector![
+            f64::NAN, f64::NAN, 1.2083333333333333,
+            f64::NAN, f64::NAN, f64::NAN
+        ]);
     }
 
     #[test]
@@ -922,14 +888,14 @@ mod tests {
 
     #[test]
     fn test_linreg() {
-        let mut rng = rand_chacha::ChaCha20Rng::seed_from_u64(543212345);
+        let mut rng = ChaCha8Rng::seed_from_u64(543212345);
 
         let mut data = DMatrix::<f64>::zeros(100,5);
-        data.set_column(0, &DVector::from_iterator(100, (0..100).into_iter().map(|_| rng.gen::<f64>())));
+        data.set_column(0, &DVector::from_iterator(100, (0..100).into_iter().map(|_| rng.random_range(-1.0..=1.0))));
 
         for cc in 1..5 {
             let mut correlated_values = DVector::from(data.column(0));
-            correlated_values += DVector::from_iterator(100, (0..100).into_iter().map(|_| rng.gen::<f64>() * cc as f64));
+            correlated_values += DVector::from_iterator(100, (0..100).into_iter().map(|_| rng.random_range(-1.0..=1.0) * cc as f64));
             data.set_column(cc, &correlated_values);
         }
 
@@ -939,7 +905,7 @@ mod tests {
         }
         writer_data.flush().unwrap();
 
-        let wgt = DVector::from_fn(100, |_,_| rng.gen_range(1..=10) as f64);
+        let wgt = DVector::from_fn(100, |_,_| rng.random_range(1.0..=10.0));
 
         let mut writer_wgt = csv::Writer::from_path("./tests/_output/linreg_wgt.csv").unwrap();
         for row in wgt.row_iter() {
@@ -956,9 +922,9 @@ mod tests {
         ]);
 
         assert_approx_eq_iter_f64!(result.estimates, vec![
-            -0.23666168, 0.40318749, 0.12941675, 0.06207778, -0.00264859,
-            0.18718991, 0.60802085,
-            0.54225732, 0.28499101, 0.19328278, -0.01025211,
+            -0.0125371327748044, 0.4229669123598807, 0.0384374585058328, 0.0765974308726621, 0.0421929064501706,
+            0.3496612338191651, 0.6328869767124853,
+            0.6110817101098183, 0.0803226540496294, 0.2337200272728341, 0.1652780440529883,
         ], 1e-8);
 
         let result_without_intercept = linreg_with_options(&data, &wgt, false);
@@ -970,9 +936,9 @@ mod tests {
         ]);
 
         assert_approx_eq_iter_f64!(result_without_intercept.estimates, vec![
-            0.35835451, 0.08677286, 0.03483418, -0.02913420,
-            0.19738016, 0.56340932,
-            0.48196029, 0.19108412, 0.10845825, -0.11277205,
+            0.4227363387829018, 0.0393825472962101, 0.0757032191105786, 0.0422374505070865,
+            0.3495504402091038, 0.6324196999108141,
+            0.6107485887908474, 0.0822976035625933, 0.2309915389274576, 0.1654525320231387,
         ], 1e-8);
     }
 

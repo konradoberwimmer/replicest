@@ -17,10 +17,10 @@ Most importantly, when an Analysis struct instance is cloned, a shallow copy wit
 weights or replicate weights is created. This allows for memory-efficient calculation of multiple estimates of multiple 
 data vectors.
 
-## Usage from other languages
+## Usage from C#
 
 ### Foreign function interface bindings
-When building the library, bindings for C# and Python are created automatically via [UniFFI](https://mozilla.github.io/uniffi-rs/latest/) (see [build.rs](build.rs)) into folder [/bindings](./bindings).
+When building the library, bindings for C# are created automatically via [UniFFI](https://mozilla.github.io/uniffi-rs/latest/) (see [build.rs](build.rs)) into folder [/bindings](./bindings).
 
 You can use those bindings to call directly into the dynamic system library (libreplicest.so or libreplicest.dll).
 Make sure your C# or Python project references the library and the bindings correctly.
