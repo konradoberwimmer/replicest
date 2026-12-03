@@ -1,5 +1,6 @@
-use criterion::{black_box, Criterion};
+use criterion::Criterion;
 use replicest::helper;
+use std::hint::black_box;
 
 pub fn large_benchmark_get_keys(c: &mut Criterion) {
     use helper::Split;

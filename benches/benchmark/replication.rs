@@ -1,8 +1,9 @@
 use std::sync::Arc;
-use criterion::{black_box, Criterion};
+use criterion::Criterion;
 use nalgebra::{dvector, DMatrix};
 use replicest::{data_preparation, replication};
 use replicest::estimates;
+use std::hint::black_box;
 
 pub fn small_benchmark_mean(c: &mut Criterion) {
     c.bench_function("mean n3 c4 i3 wgt3", |b| b.iter(|| {

@@ -395,7 +395,7 @@ fn u8_to_f64_vec(u8_data: Vec<u8>, columns: usize) -> Result<Vec<f64>, Box<dyn E
     let mut data = Vec::new();
 
     for i in 0..columns * rows {
-        let bytes : [u8; 8] = u8_data[i*8..(i + 1) * 8].try_into().unwrap();
+        let bytes : [u8; 8] = u8_data[i*8..(i + 1) * 8].try_into()?;
 
         data.push(if cfg!(target_endian = "big") {
             f64::from_be_bytes(bytes)
