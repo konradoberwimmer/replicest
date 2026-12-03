@@ -17,7 +17,6 @@ pub enum Imputation<'a> {
 #[derive(Clone, Debug)]
 pub enum MissingValueHandling {
     None,
-    PairwiseDeletion,
     ListwiseDeletion,
 }
 
@@ -91,10 +90,7 @@ impl Analysis {
 
     pub fn correlation(&mut self) -> &mut Self {
         self.estimate_name = Some("correlation".to_string());
-        self.estimate = match self.missing_value_handling {
-            MissingValueHandling::None | MissingValueHandling::ListwiseDeletion  => Some(Arc::new(move |x, wgt| estimates::correlation_with_options(x, wgt, false))),
-            MissingValueHandling::PairwiseDeletion => Some(Arc::new(estimates::correlation))
-        };
+        self.estimate = Some(Arc::new(move |x, wgt| estimates::correlation(x, wgt)));
         self
     }
 
@@ -906,21 +902,6 @@ mod tests {
 
         let result =
             analysis
-                .missing_value_handling(MissingValueHandling::PairwiseDeletion)
-                .calculate();
-
-        assert!(result.is_ok());
-        let result = result.unwrap();
-
-        assert_eq!(1, result.len());
-        let first_result = result[&vec!["overall".to_string()]].clone();
-
-        assert_eq!(4, first_result.parameter_names().len());
-        assert_eq!("mean_x2", first_result.parameter_names()[1]);
-        assert_approx_eq_iter_f64!(first_result.final_estimates(), dvector![2.4, 2.8, 2.5, -2.0]);
-
-        let result =
-            analysis
                 .missing_value_handling(MissingValueHandling::ListwiseDeletion)
                 .calculate();
 
@@ -964,24 +945,6 @@ mod tests {
             f64::NAN, f64::NAN, f64::NAN, f64::NAN, f64::NAN, 1.8,
             f64::NAN, f64::NAN, f64::NAN, f64::NAN, f64::NAN, f64::NAN
         ]);
-
-        let result =
-            analysis
-                .missing_value_handling(MissingValueHandling::PairwiseDeletion)
-                .calculate();
-
-        assert!(result.is_ok());
-        let result = result.unwrap();
-
-        assert_eq!(1, result.len());
-        let first_result = result[&vec!["overall".to_string()]].clone();
-
-        assert_eq!(12, first_result.parameter_names().len());
-        assert_approx_eq_iter_f64!(first_result.final_estimates(), dvector![
-            0.675, -0.66666666666666663, -0.375, 1.575, -1.05, 1.8,
-            1.0, -0.64657152662516271, -0.3402069087198859, 1.0, -0.62360956446232407, 1.0
-        ]);
-
 
         let result =
             analysis

@@ -233,74 +233,26 @@ pub fn mean(x: &DMatrix<f64>, wgt: &DVector<f64>) -> Estimates {
     }
 }
 
-pub fn correlation_with_options(x: &DMatrix<f64>, wgt: &DVector<f64>, pairwise_delete: bool) -> Estimates {
+pub fn correlation(x: &DMatrix<f64>, wgt: &DVector<f64>) -> Estimates {
     assert_validity_of_data_and_weights!(x, wgt, "correlation");
 
-    let covariance_matrix = match pairwise_delete {
-        false => {
-            let means = mean(&x, &wgt).estimates;
-            let x_centered = DMatrix::<f64>::from_columns(
-                &Vec::from_iter(x.column_iter().enumerate().map(|(i, c)| c.clone_owned() - DVector::<f64>::from_element(c.nrows(), means[i])))
-            );
-            let x_centered_weighted = DMatrix::<f64>::from_columns(
-                &Vec::from_iter(x_centered.column_iter().map(|c| c.component_mul(wgt)))
-            );
-            let x_centered_transposed = x_centered.transpose();
+    let means = mean(&x, &wgt).estimates;
+    let x_centered = DMatrix::<f64>::from_columns(
+        &Vec::from_iter(x.column_iter().enumerate().map(|(i, c)| c.clone_owned() - DVector::<f64>::from_element(c.nrows(), means[i])))
+    );
+    let x_centered_weighted = DMatrix::<f64>::from_columns(
+        &Vec::from_iter(x_centered.column_iter().map(|c| c.component_mul(wgt)))
+    );
+    let x_centered_transposed = x_centered.transpose();
 
-            let sum_of_weights = wgt.sum();
+    let sum_of_weights = wgt.sum();
 
-            let mut covariance_matrix = x_centered_transposed * x_centered_weighted;
-            for i in 0..covariance_matrix.nrows() {
-                for j in 0..covariance_matrix.ncols() {
-                    covariance_matrix[(i, j)] /= sum_of_weights - 1.0;
-                }
-            }
-
-            covariance_matrix
-        },
-        true => {
-            let (n, c) = x.shape();
-            let mut x_cleaned = DMatrix::zeros(n, c);
-            let mut x_cleaned_weighted = DMatrix::zeros(n, c);
-            let mut wgt_cleaned = DMatrix::zeros(n, c);
-            let mut indicator = DMatrix::zeros(n, c);
-
-            for j in 0..c {
-                for i in 0..n {
-                    let val = x[(i, j)];
-                    let w = wgt[i];
-
-                    if !val.is_nan() {
-                        x_cleaned[(i, j)] = val;
-                        x_cleaned_weighted[(i, j)] = val * w;
-                        wgt_cleaned[(i, j)] = w;
-                        indicator[(i, j)] = 1.0;
-                    }
-                }
-            }
-
-            let weight_pairwise = indicator.transpose() * &wgt_cleaned;
-            let s = x_cleaned.transpose() * &x_cleaned_weighted;
-            let u = x_cleaned.transpose() * &wgt_cleaned;
-
-            let mut cov = DMatrix::zeros(c, c);
-
-            for i in 0..c {
-                for j in 0..c {
-                    let w = weight_pairwise[(i, j)];
-
-                    if w > 1.0 {
-                        let mean_correction = (u[(i, j)] * u[(j, i)]) / w;
-                        cov[(i, j)] = (s[(i, j)] - mean_correction) / (w - 1.0);
-                    } else {
-                        cov[(i, j)] = f64::NAN;
-                    }
-                }
-            }
-
-            cov
+    let mut covariance_matrix = x_centered_transposed * x_centered_weighted;
+    for i in 0..covariance_matrix.nrows() {
+        for j in 0..covariance_matrix.ncols() {
+            covariance_matrix[(i, j)] /= sum_of_weights - 1.0;
         }
-    };
+    }
 
     let standard_deviations : Vec<f64> = covariance_matrix.diagonal().iter().map(|v| v.sqrt()).collect();
     let mut standard_deviations_matrix_inverse = DMatrix::<f64>::zeros(standard_deviations.len(), standard_deviations.len());
@@ -330,10 +282,6 @@ pub fn correlation_with_options(x: &DMatrix<f64>, wgt: &DVector<f64>, pairwise_d
         parameter_names,
         estimates,
     }
-}
-
-pub fn correlation(x: &DMatrix<f64>, wgt: &DVector<f64>) -> Estimates {
-    correlation_with_options(x, wgt, true)
 }
 
 pub fn linreg_with_options(x: &DMatrix<f64>, wgt: &DVector<f64>, intercept: bool) -> Estimates {
@@ -862,7 +810,7 @@ mod tests {
     }
 
     #[test]
-    fn test_correlation_with_nan_pairwise_delete() {
+    fn test_correlation_with_nan() {
         let data = DMatrix::from_row_slice(5, 3, &[
             1.0, 2.0, 3.0,
             2.0, 1.0, 1.0,
@@ -874,49 +822,11 @@ mod tests {
         let wgt = dvector![1.0, 2.0, 1.0, 1.0, 1.5];
 
         let result = correlation(&data, &wgt);
-        assert_eq!(result.parameter_names.len(), 12);
-        assert_eq!(result.parameter_names[2], "covariance_x1_x3");
-        assert_approx_eq_iter_f64!(result.estimates, dvector![
-            2.363636363636364, -0.181818181818182, 0.727272727272726, 0.6433566433566433, 0.484848484848484, 1.131313131313130,
-            1.0, -0.147441956154897, 0.4447495899966607, 1.0, 0.56831449608436613, 1.0
-        ]);
-
-        let data = DMatrix::from_row_slice(6, 3, &[
-            1.0, 4.0, 2.5,
-            2.5, 1.5, 4.0,
-            3.0, 3.0, 1.0,
-            f64::NAN, 4.0, 2.5,
-            2.5, 1.5, 4.0,
-            3.0, f64::NAN, 1.0,
-        ]);
-
-        let wgt = dvector![2.0, 2.0, 2.0, 2.0, 2.0, 2.0];
-
-        let result = correlation(&data, &wgt);
-        assert_approx_eq_iter_f64!(result.estimates, dvector![
-            0.675, -0.66666666666666663, -0.375, 1.575, -1.05, 1.8,
-            1.0, -0.64657152662516271, -0.3402069087198859, 1.0, -0.62360956446232407, 1.0
-        ]);
-    }
-
-    #[test]
-    fn test_correlation_with_nan_no_pairwise_delete() {
-        let data = DMatrix::from_row_slice(5, 3, &[
-            1.0, 2.0, 3.0,
-            2.0, 1.0, 1.0,
-            3.0, 3.0, 3.0,
-            4.0, 2.0, f64::NAN,
-            5.0, 1.0, 3.0,
-        ]);
-
-        let wgt = dvector![1.0, 2.0, 1.0, 1.0, 1.5];
-
-        let result = correlation_with_options(&data, &wgt, false);
         assert_eq!(result.parameter_names.len(), 12);
         assert_eq!(result.parameter_names[2], "covariance_x1_x3");
         assert_approx_eq_iter_f64!(result.estimates, dvector![
             2.3636363636363638, -0.18181818181818182, f64::NAN, 0.6433566433566433, f64::NAN, f64::NAN,
-            1.0, f64::NAN, f64::NAN, 1.0, f64::NAN, f64::NAN
+            f64::NAN, f64::NAN, f64::NAN, f64::NAN, f64::NAN, f64::NAN
         ]);
     }
 
@@ -932,8 +842,8 @@ mod tests {
 
         let result = correlation(&data, &wgt);
         assert_approx_eq_iter_f64!(result.estimates, dvector![
-            f64::NAN, f64::NAN, 1.208333333333333,
-            f64::NAN, f64::NAN, 1.0
+            f64::NAN, f64::NAN, 1.2083333333333333,
+            f64::NAN, f64::NAN, f64::NAN
         ]);
     }
 
